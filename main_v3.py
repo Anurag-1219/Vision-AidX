@@ -1,97 +1,64 @@
-import base64
-from collections import Counter
-import datetime
-import os
+﻿"""
+VisionAid X — FastAPI Backend (main_v3.py)
+"""
+
 import re
 import time
+import base64
+import threading
+
 import cv2
+import numpy as np
 import easyocr
-from gtts import gTTS
-import pygame
-import requests
-import speech_recognition as sr
+import ollama
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 from ultralytics import YOLO
 
 
-class SpeechEngine:
+app = FastAPI(title="VisionAid X Backend")
 
-    def __init__(self):
-        pygame.mixer.init()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-    def speak(self, text: str, urgent: bool = False):
-        if not text or not text.strip():
-            return
+print("Loading YOLOv8 model...")
+yolo_model = YOLO("yolov8n.pt")
 
-        prefix = "ALERT! " if urgent else ""
-        print(f"Speaking: {prefix}{text}")
-        filename = "temp_speech.mp3"
+print("Loading EasyOCR...")
+ocr_reader = easyocr.Reader(["en"], gpu=False)
 
-        try:
-            tts = gTTS(text=text, lang="en", slow=False)
-            tts.save(filename)
+OLLAMA_MODEL = "moondream:latest"
 
-            pygame.mixer.music.load(filename)
-            pygame.mixer.music.play()
+memory: dict[str, str] = {}
 
-            while pygame.mixer.music.get_busy():
-                time.sleep(0.1)
-
-            pygame.mixer.music.unload()
-
-            if os.path.exists(filename):
-                os.remove(filename)
-
-        except Exception as e:
-            print(f"Audio Playback Error: {e}")
-
-    def stop(self):
-        try:
-            pygame.mixer.quit()
-        except Exception:
-            pass
+# Only one request to Ollama at a time. Running two VLM calls
+# concurrently (e.g. background hazard-scan + a manual button press)
+# was causing "connection forcibly closed" errors on Windows.
+ollama_lock = threading.Lock()
 
 
-def capture_frame(filename="captured_scene.jpg"):
-    cap = cv2.VideoCapture(0)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-
-    if not cap.isOpened():
-        print("Error: Could not access camera.")
-        return False
-
-    time.sleep(0.5)
-    ret, frame = cap.read()
-    cap.release()
-
-    if ret and frame is not None:
-        cv2.imwrite(filename, frame)
-        print(f"Captured image: {filename}")
-        return True
-    else:
-        print("Error: Failed to capture image.")
-        return False
+class ImagePayload(BaseModel):
+    image_base64: str
+    lang: str = "en"
 
 
-class VisionMemory:
+class FindPayload(BaseModel):
+    item: str
 
-    def __init__(self):
-        self.memory = {}
 
-    def update_memory(self, detections_list):
-        for item in detections_list:
-            parts = item.split(" ", 1)
-            if len(parts) == 2:
-                obj_name = parts[0].lower()
-                spatial_desc = parts[1]
-                self.memory[obj_name] = spatial_desc
-
-    def recall(self, query_object):
-        query_object = query_object.lower().strip()
-        for obj, desc in self.memory.items():
-            if query_object in obj:
-                return f"Your {obj} was last seen {desc}."
-        return f"I haven't seen any {query_object} recently."
+def decode_base64_image(image_base64: str):
+    encoded_data = image_base64.split(",")[-1]
+    nparr = np.frombuffer(base64.b64decode(encoded_data), np.uint8)
+    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    if frame is None:
+        raise ValueError("Could not decode image data.")
+    return frame
 
 
 def get_spatial_info(box, img_width, img_height):
@@ -119,47 +86,54 @@ def get_spatial_info(box, img_width, img_height):
 
 
 def evaluate_safety_risk(label, distance, position):
-    high_risk_objects = [
-        "car", "truck", "bus", "motorbike", "bicycle",
-        "fire hydrant", "stop sign",
-    ]
-    medium_risk_objects = [
-        "chair", "couch", "bed", "dining table", "door",
-        "stairs", "person",
-    ]
+    high_risk = ["car", "truck", "bus", "motorbike", "bicycle", "fire hydrant", "stop sign"]
+    medium_risk = ["chair", "couch", "bed", "dining table", "door", "stairs", "person"]
 
-    if label in high_risk_objects and distance in ["very close", "nearby"]:
-        return (
-            "HIGH",
-            f"DANGER! Moving {label} {distance} {position}. Move away immediately!",
-        )
-
-    elif (
-        label in medium_risk_objects
-        and position == "in front of you"
-        and distance == "very close"
-    ):
-        return (
-            "MEDIUM",
-            f"Caution! {label} very close in front of you. Watch your step.",
-        )
-
+    if label in high_risk and distance in ["very close", "nearby"]:
+        return "HIGH", f"DANGER! Moving {label} {distance} {position}. Move away immediately!"
+    elif label in medium_risk and position == "in front of you" and distance == "very close":
+        return "MEDIUM", f"Caution! {label} very close in front of you. Watch your step."
     return "LOW", None
 
 
-def run_safety_and_spatial_detection(
-    yolo_model, memory_manager, image_path="captured_scene.jpg"
-):
-    if not os.path.exists(image_path):
-        return "Image file not found.", False
+def lang_instruction(lang: str) -> str:
+    if lang == "hi":
+        return " Respond ONLY in Hindi (Devanagari script), not English."
+    return ""
 
-    frame = cv2.imread(image_path)
-    img_height, img_width, _ = frame.shape
 
-    results = yolo_model(image_path, conf=0.25, verbose=False)
+def call_ollama_safely(messages, max_attempts=3):
+    """Runs an Ollama chat request with a lock (no concurrent calls)
+    and retries with a short delay if the connection drops."""
+    last_error = None
+    for attempt in range(max_attempts):
+        try:
+            with ollama_lock:
+                response = ollama.chat(model=OLLAMA_MODEL, messages=messages)
+            return response["message"]["content"].strip()
+        except Exception as e:
+            last_error = e
+            print(f"Ollama error (attempt {attempt + 1}/{max_attempts}): {e}")
+            time.sleep(1.5)
+    raise HTTPException(status_code=500, detail=f"Ollama failed after {max_attempts} attempts: {last_error}")
+
+
+@app.get("/")
+def read_root():
+    return {"status": "VisionAid X API is running successfully!"}
+
+
+@app.post("/api/detect")
+def detect_objects(payload: ImagePayload):
+    try:
+        frame = decode_base64_image(payload.image_base64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Bad image data: {e}")
+
+    img_height, img_width = frame.shape[:2]
+    results = yolo_model(frame, conf=0.25, verbose=False)
 
     descriptions = []
-    memory_entries = []
     highest_risk_warning = None
     is_urgent = False
 
@@ -172,7 +146,7 @@ def run_safety_and_spatial_detection(
             position, distance = get_spatial_info(coords, img_width, img_height)
             desc_str = f"{distance} {position}"
             descriptions.append(f"{label} {desc_str}")
-            memory_entries.append(f"{label} {desc_str}")
+            memory[label] = desc_str
 
             risk_level, warning_msg = evaluate_safety_risk(label, distance, position)
             if risk_level == "HIGH":
@@ -181,175 +155,101 @@ def run_safety_and_spatial_detection(
                 break
             elif risk_level == "MEDIUM" and not highest_risk_warning:
                 highest_risk_warning = warning_msg
-
         if is_urgent:
             break
 
-    if memory_entries:
-        memory_manager.update_memory(memory_entries)
-
     if highest_risk_warning:
-        return highest_risk_warning, is_urgent
-
+        return {"text": highest_risk_warning, "urgent": is_urgent}
     if not descriptions:
-        return "No clear objects or obstacles detected nearby.", False
+        return {"text": "No clear objects or obstacles detected nearby.", "urgent": False}
+    return {"text": "I see " + ", and ".join(descriptions) + ".", "urgent": False}
 
-    return "I see " + ", and ".join(descriptions) + ".", False
 
+@app.post("/api/ocr")
+def read_text(payload: ImagePayload):
+    try:
+        frame = decode_base64_image(payload.image_base64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Bad image data: {e}")
 
-def run_ocr(reader, image_path="captured_scene.jpg"):
-    if not os.path.exists(image_path):
-        return "Image file not found."
-
-    img = cv2.imread(image_path)
-    if img is None:
-        return "Could not read the captured image."
-
-    results = reader.readtext(img)
-    valid_words = []
-    for bbox, text, conf in results:
-        text = text.strip()
-        if conf > 0.5 and len(text) > 1 and not text.isdigit():
-            valid_words.append(text)
+    results = ocr_reader.readtext(frame)
+    valid_words = [
+        text.strip()
+        for (bbox, text, conf) in results
+        if conf > 0.5 and len(text.strip()) > 1 and not text.strip().isdigit()
+    ]
 
     if not valid_words:
-        return "No clear text detected in front of the camera."
+        return {"text": "No clear text detected in front of the camera."}
 
     raw_sentence = " ".join(valid_words)
     clean_text = re.sub(r"[^\w\s,.?!\'-]", "", raw_sentence)
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
-
-    return clean_text if clean_text else "Could not read clear text."
-
-
-def run_vlm(
-    image_path="captured_scene.jpg",
-    prompt="Describe what you see in short detail for a visually impaired user.",
-):
-    if not os.path.exists(image_path):
-        return "Image not captured properly."
-
-    url = "http://localhost:11434/api/generate"
-
-    try:
-        with open(image_path, "rb") as img_file:
-            img_b64 = base64.b64encode(img_file.read()).decode("utf-8")
-
-        payload = {
-            "model": "minicpm-v",
-            "prompt": prompt,
-            "images": [img_b64],
-            "stream": False,
-        }
-
-        response = requests.post(url, json=payload, timeout=90)
-        if response.status_code == 200:
-            res_json = response.json()
-            return res_json.get("response", "Could not analyze the scene.")
-        else:
-            return "Ollama server error."
-    except Exception as e:
-        print("VLM Error:", e)
-        return "Unable to connect to Ollama server."
+    return {"text": f"The text says: {clean_text}"}
 
 
-def main():
-    print("Initializing Vision-AidX Packaged Demo System...")
-    speech = SpeechEngine()
+@app.post("/api/describe")
+def describe_scene(payload: ImagePayload):
+    clean_base64 = payload.image_base64.split(",")[-1]
+    prompt = (
+        "Describe what you see in this image concisely for a visually "
+        "impaired user. Mention key objects and spatial arrangement."
+        + lang_instruction(payload.lang)
+    )
+    messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
+    text = call_ollama_safely(messages)
+    return {"text": text}
 
-    speech.speak("System initialized with Memory and Safety Layer.")
 
-    print("Loading YOLOv8 model...")
-    yolo_model = YOLO("yolov8n.pt")
+@app.post("/api/hazard_scan")
+def hazard_scan(payload: ImagePayload):
+    clean_base64 = payload.image_base64.split(",")[-1]
+    prompt = (
+        "You are a walking safety guide for a blind person using a "
+        "chest-mounted camera. Look at the path ahead and warn about any "
+        "hazards: stairs or steps, holes, uneven or muddy ground, curbs, "
+        "obstacles, or low-hanging objects. Reply in ONE short, urgent "
+        "sentence. If the path looks clear and safe, reply with exactly: "
+        "Path is clear." + lang_instruction(payload.lang)
+    )
+    messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
+    text = call_ollama_safely(messages)
+    return {"text": text}
 
-    print("Loading EasyOCR...")
-    reader = easyocr.Reader(["en"], gpu=False)
 
-    memory_manager = VisionMemory()
+@app.post("/api/currency")
+def currency_scan(payload: ImagePayload):
+    clean_base64 = payload.image_base64.split(",")[-1]
+    prompt = (
+        "Look very closely at this image. If there is any Indian currency "
+        "banknote or coin visible, identify its denomination (for example "
+        "10, 20, 50, 100, 200, 500 rupees). Reply with ONLY the "
+        "denomination, like '500 rupee note'. If you are not confident or "
+        "no currency is visible, reply with exactly: No currency detected."
+        + lang_instruction(payload.lang)
+    )
+    messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
+    text = call_ollama_safely(messages)
+    return {"text": text}
 
-    recognizer = sr.Recognizer()
-    mic = sr.Microphone()
 
-    speech.speak("Vision Aid X is fully ready.")
+@app.post("/api/find")
+def find_item(payload: FindPayload):
+    query = payload.item.lower().strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Please specify an item to search for.")
 
-    print("\n=== Vision-AidX Master System Ready ===")
-    print("Voice Triggers:")
-    print(" - Safety & Spatial Scan: 'detect', 'object', 'obstacle', 'kya hai'")
-    print(" - Memory Search: 'where is my [item]', 'find my [item]', 'kahan hai'")
-    print(" - OCR/Text Reading: 'read', 'text', 'padho', 'book'")
-    print(" - Scene Description: 'describe', 'what', 'samne', 'see'")
-    print(" - Quit: 'stop', 'exit', 'quit'\n")
+    for obj, desc in memory.items():
+        if query in obj or obj in query:
+            return {"text": f"Your {obj} was last seen {desc}."}
+    return {"text": f"I haven't seen any {query} recently."}
 
-    try:
-        while True:
-            with mic as source:
-                recognizer.adjust_for_ambient_noise(source, duration=0.5)
-                print("Listening for command...")
-                try:
-                    audio = recognizer.listen(source, timeout=5, phrase_time_limit=6)
-                    command = recognizer.recognize_google(audio).lower()
-                    print(f"User said: '{command}'")
 
-                except sr.WaitTimeoutError:
-                    continue
-                except sr.UnknownValueError:
-                    continue
-                except sr.RequestError:
-                    print("Network error with speech recognition.")
-                    continue
-
-            if any(w in command for w in ["exit", "quit", "stop", "quite"]):
-                speech.speak("Shutting down Vision Aid X. Goodbye!")
-                break
-
-            elif any(w in command for w in ["where is", "find", "kahan hai", "search"]):
-                cleaned = command
-                for phrase in ["where is my", "where is the", "where is",
-                               "find my", "find the", "find",
-                               "kahan hai", "search"]:
-                    cleaned = cleaned.replace(phrase, "")
-                target_obj = cleaned.strip()
-                if not target_obj:
-                    target_obj = "that item"
-
-                recall_result = memory_manager.recall(target_obj)
-                print(f"\n[Memory Recall]: {recall_result}\n")
-                speech.speak(recall_result)
-
-            elif any(w in command for w in ["detect", "object", "obstacle", "item", "kya hai", "danger"]):
-                speech.speak("Scanning surroundings.")
-                if capture_frame("captured_scene.jpg"):
-                    message, urgent = run_safety_and_spatial_detection(
-                        yolo_model, memory_manager, "captured_scene.jpg"
-                    )
-                    print(f"\n[Spatial & Safety Result]: {message}\n")
-                    speech.speak(message, urgent=urgent)
-                else:
-                    speech.speak("Failed to capture image from camera.")
-
-            elif any(w in command for w in ["read", "text", "padho", "book", "label"]):
-                speech.speak("Capturing image for text reading.")
-                if capture_frame("captured_scene.jpg"):
-                    speech.speak("Processing text, please wait.")
-                    text_out = run_ocr(reader, "captured_scene.jpg")
-                    print(f"\n[Clean OCR Result]: {text_out}\n")
-                    speech.speak(f"The text says: {text_out}")
-                else:
-                    speech.speak("Failed to capture image from camera.")
-
-            elif any(w in command for w in ["describe", "what", "samne", "see", "look"]):
-                speech.speak("Capturing image to analyze scene.")
-                if capture_frame("captured_scene.jpg"):
-                    speech.speak("Analyzing scene, please wait.")
-                    desc_out = run_vlm("captured_scene.jpg")
-                    print(f"\n[VLM Result]: {desc_out}\n")
-                    speech.speak(desc_out)
-                else:
-                    speech.speak("Failed to capture image from camera.")
-
-    finally:
-        speech.stop()
+@app.get("/api/memory")
+def view_memory():
+    return {"memory": memory}
 
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8080)
