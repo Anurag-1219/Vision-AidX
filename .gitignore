@@ -1,9 +1,13 @@
-env/
+﻿env/
 venv311/
 captured_scene.jpg
+captured_frame.jpg
 __pycache__/
 .vscode/
 *.pt
 *.exe
 *.wav
 gpu_info.txt
+node_modules/
+dist/
+.figma/

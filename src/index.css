@@ -1,0 +1,116 @@
+@import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800;900&family=Nunito:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Exo 2', sans-serif;
+  --font-body: 'Nunito', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+:root {
+  --background: #0a0d14;
+  --surface: #111827;
+  --surface-2: #1a2235;
+  --border: rgba(99, 179, 237, 0.15);
+  --border-bright: rgba(99, 179, 237, 0.4);
+  --cyan: #22d3ee;
+  --cyan-dim: rgba(34, 211, 238, 0.12);
+  --blue: #3b82f6;
+  --blue-dim: rgba(59, 130, 246, 0.15);
+  --green: #10b981;
+  --green-dim: rgba(16, 185, 129, 0.15);
+  --purple: #a855f7;
+  --purple-dim: rgba(168, 85, 247, 0.15);
+  --amber: #f59e0b;
+  --amber-dim: rgba(245, 158, 11, 0.15);
+  --text-primary: #f0f6ff;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--surface); }
+::-webkit-scrollbar-thumb { background: var(--border-bright); border-radius: 3px; }
+
+/* Status glow pulse */
+@keyframes glow-pulse {
+  0%, 100% { box-shadow: 0 0 6px 2px rgba(34, 211, 238, 0.6); opacity: 1; }
+  50% { box-shadow: 0 0 12px 4px rgba(34, 211, 238, 0.9); opacity: 0.7; }
+}
+
+/* Waveform bar animation */
+@keyframes wave-bar {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+/* Scan line animation for video */
+@keyframes scan-line {
+  0% { transform: translateY(-100%); opacity: 0; }
+  10% { opacity: 0.4; }
+  90% { opacity: 0.4; }
+  100% { transform: translateY(600%); opacity: 0; }
+}
+
+/* Corner bracket glow */
+@keyframes bracket-breathe {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+/* Speaking pulse ring */
+@keyframes ping-ring {
+  0% { transform: scale(1); opacity: 0.8; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+
+.glow-indicator {
+  animation: glow-pulse 2s ease-in-out infinite;
+}
+
+.scan-line {
+  animation: scan-line 4s linear infinite;
+}
+
+.bracket-anim {
+  animation: bracket-breathe 3s ease-in-out infinite;
+}
+
+.wave-bar { animation: wave-bar var(--delay, 0.4s) ease-in-out infinite; }
+
+.ping-ring {
+  animation: ping-ring 1.2s ease-out infinite;
+}
+
+/* High contrast focus rings */
+*:focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* Light theme */
+.theme-light {
+  --background: #f0f4f8;
+  --surface: #ffffff;
+  --surface-2: #e8eef6;
+  --border: rgba(59, 130, 246, 0.2);
+  --border-bright: rgba(59, 130, 246, 0.5);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --cyan-dim: rgba(34, 211, 238, 0.08);
+  --blue-dim: rgba(59, 130, 246, 0.1);
+  --green-dim: rgba(16, 185, 129, 0.1);
+  --purple-dim: rgba(168, 85, 247, 0.1);
+  --amber-dim: rgba(245, 158, 11, 0.1);
+}
+
