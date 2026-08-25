@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import easyocr
 import ollama
+from deep_translator import MyMemoryTranslator
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -37,9 +38,6 @@ OLLAMA_MODEL = "moondream:latest"
 
 memory: dict[str, str] = {}
 
-# Only one request to Ollama at a time. Running two VLM calls
-# concurrently (e.g. background hazard-scan + a manual button press)
-# was causing "connection forcibly closed" errors on Windows.
 ollama_lock = threading.Lock()
 
 
@@ -96,15 +94,23 @@ def evaluate_safety_risk(label, distance, position):
     return "LOW", None
 
 
-def lang_instruction(lang: str) -> str:
+def translate_to_hindi(text: str) -> str:
+    """Translates English text to Hindi. Falls back to original text
+    if translation fails (e.g. no internet)."""
+    try:
+        return MyMemoryTranslator(source="en-GB", target="hi-IN").translate(text)
+    except Exception as e:
+        print(f"Translation error: {e}")
+        return text
+
+
+def maybe_translate(text: str, lang: str) -> str:
     if lang == "hi":
-        return " Respond ONLY in Hindi (Devanagari script), not English."
-    return ""
+        return translate_to_hindi(text)
+    return text
 
 
 def call_ollama_safely(messages, max_attempts=3):
-    """Runs an Ollama chat request with a lock (no concurrent calls)
-    and retries with a short delay if the connection drops."""
     last_error = None
     for attempt in range(max_attempts):
         try:
@@ -159,10 +165,12 @@ def detect_objects(payload: ImagePayload):
             break
 
     if highest_risk_warning:
-        return {"text": highest_risk_warning, "urgent": is_urgent}
+        return {"text": maybe_translate(highest_risk_warning, payload.lang), "urgent": is_urgent}
     if not descriptions:
-        return {"text": "No clear objects or obstacles detected nearby.", "urgent": False}
-    return {"text": "I see " + ", and ".join(descriptions) + ".", "urgent": False}
+        text = "No clear objects or obstacles detected nearby."
+        return {"text": maybe_translate(text, payload.lang), "urgent": False}
+    text = "I see " + ", and ".join(descriptions) + "."
+    return {"text": maybe_translate(text, payload.lang), "urgent": False}
 
 
 @app.post("/api/ocr")
@@ -180,12 +188,14 @@ def read_text(payload: ImagePayload):
     ]
 
     if not valid_words:
-        return {"text": "No clear text detected in front of the camera."}
+        text = "No clear text detected in front of the camera."
+        return {"text": maybe_translate(text, payload.lang)}
 
     raw_sentence = " ".join(valid_words)
     clean_text = re.sub(r"[^\w\s,.?!\'-]", "", raw_sentence)
     clean_text = re.sub(r"\s+", " ", clean_text).strip()
-    return {"text": f"The text says: {clean_text}"}
+    text = f"The text says: {clean_text}"
+    return {"text": maybe_translate(text, payload.lang)}
 
 
 @app.post("/api/describe")
@@ -194,11 +204,10 @@ def describe_scene(payload: ImagePayload):
     prompt = (
         "Describe what you see in this image concisely for a visually "
         "impaired user. Mention key objects and spatial arrangement."
-        + lang_instruction(payload.lang)
     )
     messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
     text = call_ollama_safely(messages)
-    return {"text": text}
+    return {"text": maybe_translate(text, payload.lang)}
 
 
 @app.post("/api/hazard_scan")
@@ -210,27 +219,39 @@ def hazard_scan(payload: ImagePayload):
         "hazards: stairs or steps, holes, uneven or muddy ground, curbs, "
         "obstacles, or low-hanging objects. Reply in ONE short, urgent "
         "sentence. If the path looks clear and safe, reply with exactly: "
-        "Path is clear." + lang_instruction(payload.lang)
+        "Path is clear."
     )
     messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
     text = call_ollama_safely(messages)
-    return {"text": text}
+
+    is_clear = text.strip().lower() == "path is clear."
+    translated = maybe_translate(text, payload.lang)
+    return {"text": translated, "is_clear": is_clear}
 
 
 @app.post("/api/currency")
 def currency_scan(payload: ImagePayload):
-    clean_base64 = payload.image_base64.split(",")[-1]
-    prompt = (
-        "Look very closely at this image. If there is any Indian currency "
-        "banknote or coin visible, identify its denomination (for example "
-        "10, 20, 50, 100, 200, 500 rupees). Reply with ONLY the "
-        "denomination, like '500 rupee note'. If you are not confident or "
-        "no currency is visible, reply with exactly: No currency detected."
-        + lang_instruction(payload.lang)
-    )
-    messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
-    text = call_ollama_safely(messages)
-    return {"text": text}
+    try:
+        frame = decode_base64_image(payload.image_base64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Bad image data: {e}")
+
+    results = ocr_reader.readtext(frame)
+
+    known_denominations = ["10", "20", "50", "100", "200", "500", "2000"]
+    found = []
+    for bbox, text, conf in results:
+        cleaned = text.strip().replace(",", "")
+        if conf > 0.4 and cleaned in known_denominations:
+            found.append(cleaned)
+
+    if not found:
+        text = "No currency note detected clearly. Try holding it closer to the camera."
+        return {"text": maybe_translate(text, payload.lang)}
+
+    amount = found[0]
+    text = f"This looks like a {amount} rupee note."
+    return {"text": maybe_translate(text, payload.lang)}
 
 
 @app.post("/api/find")
