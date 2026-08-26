@@ -108,7 +108,9 @@ export default function App() {
   useEffect(() => { activeActionRef.current = activeAction }, [activeAction])
   useEffect(() => { langRef.current = lang }, [lang])
 
-  const API_BASE = `http://${window.location.hostname}:8080`
+  // Public backend URL via ngrok tunnel — works from anywhere with
+  // internet, not just the same WiFi network.
+  const API_BASE = 'https://refusal-among-robust.ngrok-free.dev'
 
   useEffect(() => {
     let stream: MediaStream | null = null
@@ -156,6 +158,17 @@ export default function App() {
     setSpeaking(false)
   }, [])
 
+  const fetchOpts = (body: any) => ({
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      // ngrok free tier shows a warning interstitial page unless this
+      // header is sent — required for the tunnel to pass requests through.
+      'ngrok-skip-browser-warning': 'true',
+    },
+    body: JSON.stringify(body),
+  })
+
   const handleAction = useCallback(async (key: ActionKey, spokenItem?: string) => {
     stopSpeaking()
     setActiveAction(key)
@@ -163,11 +176,7 @@ export default function App() {
       if (key === 'find') {
         const item = spokenItem ?? window.prompt('What are you looking for?')
         if (!item) { setActiveAction(null); recognitionRef.current?.start(); return }
-        const response = await fetch(`${API_BASE}/api/find`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ item }),
-        })
+        const response = await fetch(`${API_BASE}/api/find`, fetchOpts({ item }))
         const data = await response.json()
         const text: string = data.text ?? data.detail ?? 'No response.'
         setOutput({ key, text, timestamp: new Date() })
@@ -179,11 +188,7 @@ export default function App() {
       const imageBase64 = captureFrameAsBase64()
       if (!imageBase64) throw new Error('Camera not ready yet.')
 
-      const response = await fetch(`${API_BASE}/api/${key}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image_base64: imageBase64, lang: langRef.current }),
-      })
+      const response = await fetch(`${API_BASE}/api/${key}`, fetchOpts({ image_base64: imageBase64, lang: langRef.current }))
       const data = await response.json()
       const text: string = data.text ?? data.detail ?? 'No response from server.'
       setOutput({ key, text, timestamp: new Date() })
@@ -234,11 +239,7 @@ export default function App() {
       const imageBase64 = captureFrameAsBase64()
       if (!imageBase64) return
       try {
-        const response = await fetch(`${API_BASE}/api/detect`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image_base64: imageBase64, lang: langRef.current }),
-        })
+        const response = await fetch(`${API_BASE}/api/detect`, fetchOpts({ image_base64: imageBase64, lang: langRef.current }))
         const data = await response.json()
         const text: string = data.text ?? ''
         const urgent: boolean = data.urgent ?? false
@@ -261,11 +262,7 @@ export default function App() {
       const imageBase64 = captureFrameAsBase64()
       if (!imageBase64) return
       try {
-        const response = await fetch(`${API_BASE}/api/hazard_scan`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image_base64: imageBase64, lang: langRef.current }),
-        })
+        const response = await fetch(`${API_BASE}/api/hazard_scan`, fetchOpts({ image_base64: imageBase64, lang: langRef.current }))
         const data = await response.json()
         const text: string = data.text ?? ''
         if (!text) return
