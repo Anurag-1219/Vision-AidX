@@ -11,3 +11,4 @@ gpu_info.txt
 node_modules/
 dist/
 .figma/
+.vercel
