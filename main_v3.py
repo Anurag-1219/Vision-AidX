@@ -95,8 +95,6 @@ def evaluate_safety_risk(label, distance, position):
 
 
 def translate_to_hindi(text: str) -> str:
-    """Translates English text to Hindi. Falls back to original text
-    if translation fails (e.g. no internet)."""
     try:
         return MyMemoryTranslator(source="en-GB", target="hi-IN").translate(text)
     except Exception as e:
@@ -214,12 +212,15 @@ def describe_scene(payload: ImagePayload):
 def hazard_scan(payload: ImagePayload):
     clean_base64 = payload.image_base64.split(",")[-1]
     prompt = (
-        "You are a walking safety guide for a blind person using a "
-        "chest-mounted camera. Look at the path ahead and warn about any "
-        "hazards: stairs or steps, holes, uneven or muddy ground, curbs, "
-        "obstacles, or low-hanging objects. Reply in ONE short, urgent "
-        "sentence. If the path looks clear and safe, reply with exactly: "
-        "Path is clear."
+        "You are a mobility safety assistant for a blind pedestrian. "
+        "Examine the ground and path directly ahead VERY carefully. "
+        "Look specifically for: staircases, steps (going up or down), "
+        "curbs, potholes, uneven pavement, wet or muddy patches, or any "
+        "sudden change in floor level. Even a single step counts as a "
+        "hazard. If you see ANY of these, respond with a short warning "
+        "like 'Steps ahead, be careful' or 'Uneven ground, walk slowly'. "
+        "Only if the ground is completely flat and smooth with nothing "
+        "unusual, respond with exactly: Path is clear."
     )
     messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
     text = call_ollama_safely(messages)
