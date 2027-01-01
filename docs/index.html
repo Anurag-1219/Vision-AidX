@@ -14,22 +14,26 @@ a{color:#ffd23f}#out{font-size:22px;min-height:3em}
 </head>
 <body>
 <h1>Vision-AidX</h1>
-<p>Live demo: object detection and "find my item", running in your browser. Camera frames are not uploaded. <a href="https://github.com/Anurag-1219/Vision-AidX">Full project</a></p>
+<p>Live demo running in your browser. Camera frames are not uploaded by this page. <a href="https://github.com/Anurag-1219/Vision-AidX">Full project</a></p>
 <video id="v" autoplay playsinline muted></video>
 <button id="d" disabled>Loading model...</button>
+<button id="r">Read text (English)</button>
 <input id="item" placeholder="Item, e.g. bottle" aria-label="Item to find">
 <button id="f">Find item</button>
+<button id="vc">Start voice commands</button>
+<button id="m">Mute</button>
 <p id="out" aria-live="polite"></p>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const memory = {};
-let model;
+let model, muted = false;
 function say(t) {
   $('out').textContent = t;
   speechSynthesis.cancel();
-  speechSynthesis.speak(new SpeechSynthesisUtterance(t));
+  if (!muted) speechSynthesis.speak(new SpeechSynthesisUtterance(t));
 }
 async function start() {
   try {
@@ -41,9 +45,9 @@ async function start() {
     $('d').textContent = 'Detect objects';
   } catch (e) { say('Model did not load. Check your internet and reload.'); }
 }
-$('d').onclick = async () => {
+async function detect() {
   const v = $('v');
-  if (!v.videoWidth) return say('Camera is not ready.');
+  if (!model || !v.videoWidth) return say('Not ready yet.');
   const found = await model.detect(v);
   const parts = found.map(p => {
     const x = (p.bbox[0] + p.bbox[2] / 2) / v.videoWidth;
@@ -52,13 +56,57 @@ $('d').onclick = async () => {
     return p.class + ' ' + side;
   });
   say(parts.length ? 'I see ' + parts.join(', ') + '.' : 'I could not detect anything.');
-};
-$('f').onclick = () => {
+}
+async function read() {
+  const v = $('v');
+  if (!v.videoWidth) return say('Camera is not ready.');
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  $('out').textContent = 'Reading...';
+  try {
+    const r = await Tesseract.recognize(c, 'eng');
+    say(r.data.text.trim() || 'No clear text found.');
+  } catch (e) { say('Could not read text. Check your internet.'); }
+}
+function find() {
   const name = $('item').value.trim().toLowerCase();
   if (!name) return;
   const m = memory[name];
   say(m ? 'Your ' + name + ' was last seen ' + m.side + ', ' + Math.round((Date.now() - m.time) / 1000) + ' seconds ago.'
         : 'I have not seen any ' + name + ' yet.');
+}
+$('d').onclick = detect;
+$('r').onclick = read;
+$('f').onclick = find;
+$('m').onclick = () => {
+  muted = !muted;
+  if (muted) speechSynthesis.cancel();
+  $('m').textContent = muted ? 'Unmute' : 'Mute';
+};
+$('vc').onclick = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return say('Voice commands do not work in this browser. Try Chrome.');
+  const rec = new SR();
+  rec.lang = 'en-IN';
+  rec.continuous = true;
+  rec.onresult = e => {
+    if (speechSynthesis.speaking) return;
+    const t = e.results[e.results.length - 1][0].transcript.toLowerCase();
+    const f = t.match(/(?:find|where is)\s+(?:my |the |a )?([a-z ]+)/);
+    if (f) { $('item').value = f[1].trim(); find(); }
+    else if (t.includes('detect')) detect();
+    else if (t.includes('read')) read();
+  };
+  let blocked = false;
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'network') { blocked = true; say('Voice commands are not available here. Try Chrome.'); }
+  };
+  rec.onend = () => { if (!blocked) setTimeout(() => rec.start(), 500); };
+  rec.start();
+  $('vc').disabled = true;
+  $('vc').textContent = 'Listening: say detect, read, or find bottle';
 };
 start();
 </script>
