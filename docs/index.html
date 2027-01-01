@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vision-AidX Live Demo</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px;background:#06232b;color:#fff;font:18px/1.5 Verdana,sans-serif}
+video{width:100%;background:#000}
+button,input{font:inherit;padding:14px;border-radius:6px;border:2px solid #ffd23f;margin:4px 0;width:100%;box-sizing:border-box}
+button{background:#ffd23f;color:#06232b;font-weight:bold}
+a{color:#ffd23f}#out{font-size:22px;min-height:3em}
+</style>
+</head>
+<body>
+<h1>Vision-AidX</h1>
+<p>Live demo: object detection and "find my item", running in your browser. Camera frames are not uploaded. <a href="https://github.com/Anurag-1219/Vision-AidX">Full project</a></p>
+<video id="v" autoplay playsinline muted></video>
+<button id="d" disabled>Loading model...</button>
+<input id="item" placeholder="Item, e.g. bottle" aria-label="Item to find">
+<button id="f">Find item</button>
+<p id="out" aria-live="polite"></p>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const memory = {};
+let model;
+function say(t) {
+  $('out').textContent = t;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(new SpeechSynthesisUtterance(t));
+}
+async function start() {
+  try {
+    $('v').srcObject = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
+  } catch (e) { return say('Camera did not open. Allow camera access and reload.'); }
+  try {
+    model = await cocoSsd.load();
+    $('d').disabled = false;
+    $('d').textContent = 'Detect objects';
+  } catch (e) { say('Model did not load. Check your internet and reload.'); }
+}
+$('d').onclick = async () => {
+  const v = $('v');
+  if (!v.videoWidth) return say('Camera is not ready.');
+  const found = await model.detect(v);
+  const parts = found.map(p => {
+    const x = (p.bbox[0] + p.bbox[2] / 2) / v.videoWidth;
+    const side = x < 0.33 ? 'on your left' : x > 0.66 ? 'on your right' : 'in front of you';
+    memory[p.class] = {side, time: Date.now()};
+    return p.class + ' ' + side;
+  });
+  say(parts.length ? 'I see ' + parts.join(', ') + '.' : 'I could not detect anything.');
+};
+$('f').onclick = () => {
+  const name = $('item').value.trim().toLowerCase();
+  if (!name) return;
+  const m = memory[name];
+  say(m ? 'Your ' + name + ' was last seen ' + m.side + ', ' + Math.round((Date.now() - m.time) / 1000) + ' seconds ago.'
+        : 'I have not seen any ' + name + ' yet.');
+};
+start();
+</script>
+</body>
+</html>
