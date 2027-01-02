@@ -1,108 +1,70 @@
-﻿# VisionAid X — Spatial AI Voice Assistant for Visually Impaired
+# Vision-AidX
 
-VisionAid X is a multimodal assistive system for visually impaired users.
-It uses a camera feed, a local YOLOv8 object detector, a local
-Vision-Language Model (via Ollama), and text-to-speech to describe
-surroundings, read text aloud, warn about nearby hazards, and recall
-where objects were last seen.
+An assistive vision prototype that sees through a camera, speaks what is there, and remembers where it last saw things.
 
-The project has two interfaces built on the same core AI logic:
-1. Web Interface (current, primary) - a React web app + FastAPI
-   backend, controlled via on-screen buttons
-2. Voice Interface (earlier prototype) - a terminal app controlled
-   entirely by spoken commands (English + Hindi)
+**[Live Demo](https://anurag-1219.github.io/Vision-AidX/)** (lite browser version: object detection, English text reading, find item, voice commands)
 
-## Key Features
+## Features (full version)
 
-- Object Detection + Spatial Awareness - YOLOv8 detects objects
-  and reports their position (left/right/front) and relative distance
-- Safety Alerts - rule-based risk classifier escalates warnings
-  for nearby hazards (vehicles, obstacles, furniture)
-- Text Reading (OCR) - reads signs, labels, and printed text
-  aloud via EasyOCR
-- Scene Description (VLM) - natural-language description of
-  the surroundings via a local vision-language model (Ollama)
-- Session Memory - recall where an object was last seen
+- Object detection with position (YOLOv8)
+- Text reading (EasyOCR)
+- "Find my item" memory: where an object was last seen
+- Scene description with a local vision model through Ollama (experimental)
+- English and Hindi output
+- Voice commands
+- Voice-triggered SOS call with an 8 second cancel window (Twilio)
+- Dockerized backend with a GitHub Actions build and health check
 
-## Tech Stack
+## Tech stack
 
-| Component | Technology |
-|---|---|
-| Backend Framework | FastAPI + Uvicorn |
-| Frontend | React + Vite + TypeScript |
-| Object Detection | YOLOv8 (Ultralytics) |
-| Scene Description (VLM) | Ollama + moondream |
-| OCR (Text Reading) | EasyOCR |
-| Text-to-Speech (Web) | Browser Web Speech API |
-| Computer Vision | OpenCV |
-| Language | Python 3.11 |
+Python, FastAPI, YOLOv8, OpenCV, EasyOCR, Ollama, Twilio, HTML/JavaScript, Docker. The live demo uses TensorFlow.js and Tesseract.js.
 
-## Getting Started - Web Interface (current version)
+## Run locally
 
-### 1. Prerequisites
-- Python 3.11
-- Node.js + npm
-- Ollama installed, with a vision model pulled:
-  ollama pull moondream
+Backend (Python 3.11):
 
-### 2. Set up Python environment
-python -m venv venv311
-venv311\Scripts\activate
+```bash
 pip install -r requirements.txt
-pip install fastapi uvicorn ollama
+uvicorn main_v3:app --host 127.0.0.1 --port 8080
+```
 
-### 3. Start the backend (Terminal 1)
-uvicorn main_v3:app --host 127.0.0.1 --port 8080 --reload
-Wait for "Application startup complete." - keep this terminal running.
+Frontend, in a second terminal:
 
-### 4. Start the frontend (Terminal 2 - new window)
-npm install
-npm run dev
-Open the printed URL (e.g. http://localhost:5173) in your browser.
+```bash
+cd simple
+python -m http.server 5500 --bind 127.0.0.1
+```
 
-### 5. Use it
-Click any of the four buttons on the page:
-- Detect Objects & Safety - scans surroundings, reports hazards
-- Read Text / OCR - reads any visible text aloud
-- Describe Scene - full natural-language scene description
-- Find My Item - recalls last-seen location of an object
+Open http://127.0.0.1:5500 and allow camera and microphone access.
 
-## How it works (architecture)
+Scene description also needs Ollama: `ollama pull moondream`
 
-Browser (React, port 5173)
-   sends a GET request when a button is clicked
-FastAPI backend (main_v3.py, port 8080)
-   opens the webcam directly via OpenCV
-   runs YOLOv8 / EasyOCR / Ollama depending on the button
-   sends back JSON { "text": "..." }
-Browser speaks the result aloud (Web Speech API)
+## SOS setup
 
-Note: the backend, not the browser, controls the camera directly.
-This avoids a Windows limitation where two programs cannot both
-hold the webcam open at the same time.
+Set these environment variables before starting the backend. Never commit them.
 
-## Known Issues / Limitations
+```
+TWILIO_SID
+TWILIO_TOKEN
+TWILIO_FROM
+SOS_TO
+```
 
-- GPU acceleration is currently unreliable on some NVIDIA laptop GPUs
-  (tested: RTX 2050) - driver-related. Runs correctly on CPU, just
-  slower for the VLM (Describe Scene) module.
-- VLM response time can take 10-30+ seconds on CPU. Avoid clicking
-  "Describe Scene" repeatedly back-to-back.
-- Port 8000 was unusable on the development machine (WinError 10013 -
-  reserved by the OS); the project runs on port 8080 instead.
-- Web Speech API voice quality varies by browser/OS.
+## Docker
 
-## Project Structure
+```bash
+docker build -t vision-aidx .
+docker run -p 8080:8080 vision-aidx
+```
 
-- main_v3.py - FastAPI backend for the web interface (current)
-- src/App.tsx - React frontend
-- main.py - Phase 1 prototype (object detection + speech, standalone)
-- test_ocr.py - standalone OCR test/demo script
+## Limitations
 
-## Future Scope
+- This is a prototype. Do not rely on it for safety or navigation.
+- Hindi translation and browser voice recognition need internet.
+- The SOS endpoint has no authentication, so do not expose the backend publicly.
+- A Twilio trial account plays Twilio's sample message, not a custom one.
+- Currency recognition is not reliable yet.
 
-- Full SLAM / 3D spatial mapping
-- Persistent (vector database) long-term memory
-- Edge deployment (Jetson / Raspberry Pi)
-- SOS / emergency contact integration
-- Restore/merge the voice-command interface alongside the web UI
+## Future work
+
+Trained currency classifier, persistent memory, conversational follow-up questions, and a mobile app.
