@@ -29,7 +29,7 @@ app.add_middleware(
 )
 
 print("Loading YOLOv8 model...")
-yolo_model = YOLO("yolov8n.pt")
+yolo_model = YOLO("yolov8m.pt")
 
 print("Loading EasyOCR...")
 ocr_reader = easyocr.Reader(["en"], gpu=False)
@@ -200,8 +200,8 @@ def read_text(payload: ImagePayload):
 def describe_scene(payload: ImagePayload):
     clean_base64 = payload.image_base64.split(",")[-1]
     prompt = (
-        "Describe what you see in this image concisely for a visually "
-        "impaired user. Mention key objects and spatial arrangement."
+        "Describe what you see in this image in 3 full sentences for a visually "
+        "impaired user. Say what is on the left, in the middle and on the right, with colors."
     )
     messages = [{"role": "user", "content": prompt, "images": [clean_base64]}]
     text = call_ollama_safely(messages)
@@ -237,17 +237,17 @@ def currency_scan(payload: ImagePayload):
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Bad image data: {e}")
 
-    results = ocr_reader.readtext(frame)
+    results = ocr_reader.readtext(frame, allowlist="0123456789", mag_ratio=2)
 
     known_denominations = ["10", "20", "50", "100", "200", "500", "2000"]
     found = []
     for bbox, text, conf in results:
         cleaned = text.strip().replace(",", "")
-        if conf > 0.4 and cleaned in known_denominations:
-            found.append(cleaned)
+        if conf > 0.05 and (m := __import__("re").fullmatch(r"\D{0,3}([27](?=[125]00))?(500|200|100|50|20|10)\D{0,3}", cleaned)):
+            found.append(m.group(2))
 
     if not found:
-        text = "No currency note detected clearly. Try holding it closer to the camera."
+        text = "No currency note detected clearly. Read: " + " | ".join(t for _, t, c in results)
         return {"text": maybe_translate(text, payload.lang)}
 
     amount = found[0]
@@ -275,3 +275,23 @@ def view_memory():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8080)
+
+
+
+
+
+
+
+
+@app.post("/api/sos")
+def sos_call():
+    import os, requests
+    sid = os.environ["TWILIO_SID"]
+    r = requests.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json",
+        auth=(sid, os.environ["TWILIO_TOKEN"]),
+        data={"To": os.environ["SOS_TO"], "From": os.environ["TWILIO_FROM"],
+              "Url": "https://webhooks.twilio.com/v1/Voice/Template/voice_text_to_speech"},
+        timeout=15)
+    print(r.status_code, r.text)
+    return {"ok": r.ok}
+

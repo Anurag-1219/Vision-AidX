@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -11,7 +11,7 @@ button,select,input{font:inherit;padding:14px;border-radius:6px;border:2px solid
 button{background:#ffd23f;color:#06232b;font-weight:bold;cursor:pointer}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
 #out{font-size:22px;min-height:3em}
-video{transform:scaleX(-1)}
+
 </style>
 </head>
 <body>
@@ -20,8 +20,8 @@ video{transform:scaleX(-1)}
 <div class="row">
   <button onclick="run('detect')">Detect objects</button>
   <button onclick="run('ocr')">Read text</button>
-  <button onclick="run('describe')">Describe scene</button>
-  <button onclick="run('currency')">Check note (experimental)</button>
+  <button onclick="run('detect')">Describe scene</button>
+  
   <input id="item" placeholder="Item, e.g. bottle" aria-label="Item to find">
   <button onclick="find()">Find item</button>
   <select id="lang" aria-label="Language"><option value="en">English</option><option value="hi">Hindi</option></select>
@@ -43,7 +43,7 @@ function say(text) {
   if (muted) return;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = /[\u0900-\u097F]/.test(text) ? 'hi-IN' : 'en-IN';
-  setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, 200);
+  const vs = speechSynthesis.getVoices().filter(x => x.lang.startsWith(u.lang.slice(0,2))); u.voice = vs.find(x => x.name.includes('Natural') && x.lang === u.lang) || vs.find(x => x.name.includes('Natural')) || vs.find(x => x.name.includes('Google')) || null; u.rate = 0.95; setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, 200);
 }
 
 function mute() {
@@ -74,8 +74,8 @@ function run(action) {
   const v = $('v');
   if (!v.videoWidth) return say('Camera is not ready.');
   const c = document.createElement('canvas');
-  c.width = 640;
-  c.height = Math.round(640 * v.videoHeight / v.videoWidth);
+  c.width = 1280;
+  c.height = Math.round(1280 * v.videoHeight / v.videoWidth);
   const x = c.getContext('2d'); x.drawImage(v, 0, 0, c.width, c.height);
   post(action, {image_base64: c.toDataURL('image/jpeg', 0.8), lang: $('lang').value});
 }
@@ -85,8 +85,71 @@ function find() {
   if (item) post('find', {item});
 }
 </script>
+<script>
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR) {
+  const rec = new SR();
+  rec.lang = 'en-IN';
+  rec.continuous = true;
+  rec.onresult = e => {
+    if (/\b(sos|help|bachao)\b|बचाओ/i.test(e.results[e.results.length - 1][0].transcript)) return sos();
+    if (speechSynthesis.speaking) return;
+    const s = e.results[e.results.length - 1][0].transcript.toLowerCase();
+    if (sosTimer && /cancel|ruko|stop/.test(s)) return cancelSOS();
+    if (/\b(sos|help|bachao)\b|\u092C\u091A\u093E\u0913/.test(s)) return sos();
+    if (busy) return;
+    const t = e.results[e.results.length - 1][0].transcript.toLowerCase().trim();
+    const f = t.match(/(?:find|where is)\s+(?:my |the |a )?(.+)/);
+    if (f) { $('item').value = f[1].replace(/[.?!]/g, ''); find(); }
+    else if (t.includes('detect')) run('detect');
+    else if (t.includes('read')) run('ocr');
+    else if (t.includes('describe')) run('detect');
+    
+  };
+  rec.onend = () => setTimeout(() => rec.start(), 500);
+  rec.start();
+}
+</script>
+<button onclick="setSOS()">Set SOS number</button> <button onclick="sos()">SOS</button>
+<script>
+function setSOS() {
+  const n = prompt('SOS phone number, with +91');
+  if (n) localStorage.setItem('sos', n.replace(/\s/g, ''));
+}
+function sos() {
+  const n = localStorage.getItem('sos');
+  if (!n) return say('No SOS number saved. Press Set SOS number.');
+  say('S O S alert. Press call now if you need help.');
+  const a = document.createElement('a'); a.href = 'tel:' + n; a.textContent = ' Call now'; a.style.color = '#ffd23f'; document.getElementById('out').appendChild(a);
+}
+</script>
+<script>
+var sosTimer = null;
+function sos() {
+  if (sosTimer) return;
+  say('Emergency call in 8 seconds. Say cancel to stop.');
+  sosTimer = setTimeout(async () => {
+    sosTimer = null;
+    try {
+      const d = await (await fetch(API + '/api/sos', {method: 'POST'})).json();
+      say(d.ok ? 'Calling your emergency contact.' : 'Call failed.');
+    } catch (e) { say('Call failed.'); }
+  }, 8000);
+}
+function cancelSOS() { clearTimeout(sosTimer); sosTimer = null; say('Cancelled.'); }
+</script>
 </body>
 </html>
+
+
+
+
+
+
+
+
+
+
 
 
 
