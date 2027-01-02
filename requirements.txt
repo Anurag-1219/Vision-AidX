@@ -1,4 +1,10 @@
-﻿opencv-python
+opencv-python
 ultralytics
 pyttsx3
 numpy
+fastapi
+uvicorn
+ollama
+easyocr
+deep-translator
+requests
